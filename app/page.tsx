@@ -39,6 +39,8 @@ import {
   AlertTriangle,
   Download,
   Trash2,
+  CalendarDays,
+  UserPlus,
 } from "lucide-react";
 
 type Member = {
@@ -66,10 +68,31 @@ type Payment = {
   created_at?: string | null;
 };
 
+type GymClass = {
+  id: string;
+  name: string;
+  class_date: string;
+  class_time: string;
+  coach: string | null;
+  capacity: number | null;
+  notes: string | null;
+  created_at?: string | null;
+};
+
+type ClassAttendance = {
+  id: string;
+  class_id: string;
+  member_id: string;
+  member_name: string | null;
+  created_at?: string | null;
+};
+
 type AppData = {
   gymName: string;
   members: Member[];
   payments: Payment[];
+  classes: GymClass[];
+  attendance: ClassAttendance[];
 };
 
 type PaymentStatus = "paid" | "unpaid" | "overdue";
@@ -131,6 +154,8 @@ export default function DistrictBoxingClubPaymentTracker() {
     gymName: "District Boxing Club",
     members: [],
     payments: [],
+    classes: [],
+    attendance: [],
   });
 
   const [loading, setLoading] = useState(true);
@@ -144,8 +169,13 @@ export default function DistrictBoxingClubPaymentTracker() {
   const [selectedMonth, setSelectedMonth] = useState(
     new Date().toISOString().slice(0, 7)
   );
+
   const [memberFormOpen, setMemberFormOpen] = useState(false);
   const [paymentFormOpen, setPaymentFormOpen] = useState(false);
+  const [classFormOpen, setClassFormOpen] = useState(false);
+  const [attendanceFormOpen, setAttendanceFormOpen] = useState(false);
+
+  const [selectedClassId, setSelectedClassId] = useState<string>("");
 
   const [memberForm, setMemberForm] = useState({
     name: "",
@@ -165,6 +195,20 @@ export default function DistrictBoxingClubPaymentTracker() {
     date: todayISO(),
     method: "cash",
     note: "",
+  });
+
+  const [classForm, setClassForm] = useState({
+    name: "",
+    classDate: todayISO(),
+    classTime: "18:00",
+    coach: "",
+    capacity: 20,
+    notes: "",
+  });
+
+  const [attendanceForm, setAttendanceForm] = useState({
+    classId: "",
+    memberId: "",
   });
 
   useEffect(() => {
@@ -194,23 +238,41 @@ export default function DistrictBoxingClubPaymentTracker() {
     async function loadData() {
       setLoading(true);
 
-      const { data: membersData, error: membersError } = await supabase
-        .from("members")
-        .select("*")
-        .order("created_at", { ascending: false });
+      const [
+        membersRes,
+        paymentsRes,
+        classesRes,
+        attendanceRes,
+      ] = await Promise.all([
+        supabase.from("members").select("*").order("created_at", { ascending: false }),
+        supabase.from("payments").select("*").order("date", { ascending: false }),
+        supabase.from("classes").select("*").order("class_date", { ascending: false }),
+        supabase
+          .from("class_attendance")
+          .select("*")
+          .order("created_at", { ascending: false }),
+      ]);
 
-      const { data: paymentsData, error: paymentsError } = await supabase
-        .from("payments")
-        .select("*")
-        .order("date", { ascending: false });
-
-      if (membersError || paymentsError) {
-        console.error("Error loading data:", membersError || paymentsError);
+      if (
+        membersRes.error ||
+        paymentsRes.error ||
+        classesRes.error ||
+        attendanceRes.error
+      ) {
+        console.error(
+          "Error loading data:",
+          membersRes.error ||
+            paymentsRes.error ||
+            classesRes.error ||
+            attendanceRes.error
+        );
       } else {
         setData({
           gymName: "District Boxing Club",
-          members: (membersData as Member[]) || [],
-          payments: (paymentsData as Payment[]) || [],
+          members: (membersRes.data as Member[]) || [],
+          payments: (paymentsRes.data as Payment[]) || [],
+          classes: (classesRes.data as GymClass[]) || [],
+          attendance: (attendanceRes.data as ClassAttendance[]) || [],
         });
       }
 
@@ -222,10 +284,17 @@ export default function DistrictBoxingClubPaymentTracker() {
 
   const members = data.members;
   const payments = data.payments;
+  const classes = data.classes;
+  const attendance = data.attendance;
 
   const memberMap = useMemo(
     () => Object.fromEntries(members.map((m) => [m.id, m])),
     [members]
+  );
+
+  const classMap = useMemo(
+    () => Object.fromEntries(classes.map((c) => [c.id, c])),
+    [classes]
   );
 
   const currentMonth = new Date().toISOString().slice(0, 7);
@@ -239,29 +308,19 @@ export default function DistrictBoxingClubPaymentTracker() {
     );
 
     if (paidThisMonth) return "paid";
-
     if (currentDay > Number(member.due_day || 1)) return "overdue";
-
     return "unpaid";
   }
 
   function getStatusBadgeClass(status: PaymentStatus) {
-    if (status === "paid") {
-      return "bg-green-600 text-white hover:bg-green-600";
-    }
-    if (status === "overdue") {
-      return "bg-red-700 text-white hover:bg-red-700";
-    }
+    if (status === "paid") return "bg-green-600 text-white hover:bg-green-600";
+    if (status === "overdue") return "bg-red-700 text-white hover:bg-red-700";
     return "bg-amber-500 text-white hover:bg-amber-500";
   }
 
   function getRowClass(status: PaymentStatus) {
-    if (status === "paid") {
-      return "bg-green-50";
-    }
-    if (status === "overdue") {
-      return "bg-red-50";
-    }
+    if (status === "paid") return "bg-green-50";
+    if (status === "overdue") return "bg-red-50";
     return "bg-amber-50";
   }
 
@@ -271,9 +330,7 @@ export default function DistrictBoxingClubPaymentTracker() {
 
     return members.filter((m) =>
       [m.name, m.phone, m.email, m.plan, m.status].some((v) =>
-        String(v || "")
-          .toLowerCase()
-          .includes(q)
+        String(v || "").toLowerCase().includes(q)
       )
     );
   }, [members, search]);
@@ -287,6 +344,17 @@ export default function DistrictBoxingClubPaymentTracker() {
   const overdueMembers = useMemo(() => {
     return members.filter((member) => getMemberPaymentStatus(member) === "overdue");
   }, [members, payments]);
+
+  function getAttendanceForClass(classId: string) {
+    return attendance.filter((a) => a.class_id === classId);
+  }
+
+  function getAvailableMembersForClass(classId: string) {
+    const attendeeIds = new Set(
+      attendance.filter((a) => a.class_id === classId).map((a) => a.member_id)
+    );
+    return members.filter((m) => !attendeeIds.has(m.id) && m.status === "active");
+  }
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -393,6 +461,93 @@ export default function DistrictBoxingClubPaymentTracker() {
     });
   }
 
+  async function addClass(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+
+    const newClass = {
+      name: classForm.name,
+      class_date: classForm.classDate,
+      class_time: classForm.classTime,
+      coach: classForm.coach || null,
+      capacity: Number(classForm.capacity || 20),
+      notes: classForm.notes || null,
+    };
+
+    const { data: insertedClass, error } = await supabase
+      .from("classes")
+      .insert([newClass])
+      .select()
+      .single();
+
+    if (error) {
+      console.error("Error adding class:", error);
+      alert("Could not add class.");
+      return;
+    }
+
+    setData((prev) => ({
+      ...prev,
+      classes: [insertedClass as GymClass, ...prev.classes],
+    }));
+
+    setClassFormOpen(false);
+    setClassForm({
+      name: "",
+      classDate: todayISO(),
+      classTime: "18:00",
+      coach: "",
+      capacity: 20,
+      notes: "",
+    });
+  }
+
+  async function addAttendance(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+
+    const member = memberMap[attendanceForm.memberId];
+    if (!member || !attendanceForm.classId) return;
+
+    const alreadyExists = attendance.some(
+      (a) =>
+        a.class_id === attendanceForm.classId &&
+        a.member_id === attendanceForm.memberId
+    );
+
+    if (alreadyExists) {
+      alert("Member already added to this class.");
+      return;
+    }
+
+    const newAttendance = {
+      class_id: attendanceForm.classId,
+      member_id: attendanceForm.memberId,
+      member_name: member.name,
+    };
+
+    const { data: insertedAttendance, error } = await supabase
+      .from("class_attendance")
+      .insert([newAttendance])
+      .select()
+      .single();
+
+    if (error) {
+      console.error("Error adding attendance:", error);
+      alert("Could not add member to class.");
+      return;
+    }
+
+    setData((prev) => ({
+      ...prev,
+      attendance: [insertedAttendance as ClassAttendance, ...prev.attendance],
+    }));
+
+    setAttendanceFormOpen(false);
+    setAttendanceForm({
+      classId: "",
+      memberId: "",
+    });
+  }
+
   async function deleteMember(id: string) {
     const { error } = await supabase.from("members").delete().eq("id", id);
 
@@ -406,6 +561,25 @@ export default function DistrictBoxingClubPaymentTracker() {
       ...prev,
       members: prev.members.filter((m) => m.id !== id),
       payments: prev.payments.filter((p) => p.member_id !== id),
+      attendance: prev.attendance.filter((a) => a.member_id !== id),
+    }));
+  }
+
+  async function removeAttendance(attendanceId: string) {
+    const { error } = await supabase
+      .from("class_attendance")
+      .delete()
+      .eq("id", attendanceId);
+
+    if (error) {
+      console.error("Error removing attendance:", error);
+      alert("Could not remove attendee.");
+      return;
+    }
+
+    setData((prev) => ({
+      ...prev,
+      attendance: prev.attendance.filter((a) => a.id !== attendanceId),
     }));
   }
 
@@ -496,7 +670,7 @@ export default function DistrictBoxingClubPaymentTracker() {
               District Boxing Club
             </h1>
             <p className="text-zinc-600 mt-1">
-              Payment tracker for memberships, monthly billing, and member status.
+              Payments, members, and class sign-ups.
             </p>
           </div>
 
@@ -710,6 +884,97 @@ export default function DistrictBoxingClubPaymentTracker() {
               </DialogContent>
             </Dialog>
 
+            <Dialog open={classFormOpen} onOpenChange={setClassFormOpen}>
+              <DialogTrigger asChild>
+                <Button className="rounded-2xl bg-white border border-zinc-300 hover:bg-zinc-50 text-zinc-950">
+                  <CalendarDays className="w-4 h-4 mr-2" />
+                  Add Class
+                </Button>
+              </DialogTrigger>
+              <DialogContent className="sm:max-w-xl">
+                <DialogHeader>
+                  <DialogTitle>Create Class</DialogTitle>
+                </DialogHeader>
+
+                <form onSubmit={addClass} className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2 md:col-span-2">
+                    <Label>Class Name</Label>
+                    <Input
+                      value={classForm.name}
+                      onChange={(e) =>
+                        setClassForm({ ...classForm, name: e.target.value })
+                      }
+                      required
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label>Date</Label>
+                    <Input
+                      type="date"
+                      value={classForm.classDate}
+                      onChange={(e) =>
+                        setClassForm({ ...classForm, classDate: e.target.value })
+                      }
+                      required
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label>Time</Label>
+                    <Input
+                      type="time"
+                      value={classForm.classTime}
+                      onChange={(e) =>
+                        setClassForm({ ...classForm, classTime: e.target.value })
+                      }
+                      required
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label>Coach</Label>
+                    <Input
+                      value={classForm.coach}
+                      onChange={(e) =>
+                        setClassForm({ ...classForm, coach: e.target.value })
+                      }
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label>Capacity</Label>
+                    <Input
+                      type="number"
+                      value={classForm.capacity}
+                      onChange={(e) =>
+                        setClassForm({
+                          ...classForm,
+                          capacity: Number(e.target.value || 20),
+                        })
+                      }
+                    />
+                  </div>
+
+                  <div className="space-y-2 md:col-span-2">
+                    <Label>Notes</Label>
+                    <Textarea
+                      value={classForm.notes}
+                      onChange={(e) =>
+                        setClassForm({ ...classForm, notes: e.target.value })
+                      }
+                    />
+                  </div>
+
+                  <div className="md:col-span-2 flex justify-end">
+                    <Button type="submit" className="bg-red-700 hover:bg-red-800 text-white">
+                      Save Class
+                    </Button>
+                  </div>
+                </form>
+              </DialogContent>
+            </Dialog>
+
             <Button
               onClick={handleLogout}
               variant="outline"
@@ -720,7 +985,7 @@ export default function DistrictBoxingClubPaymentTracker() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <Card className="rounded-3xl bg-white border-zinc-200 shadow-sm">
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base">
@@ -756,12 +1021,25 @@ export default function DistrictBoxingClubPaymentTracker() {
               <div className="text-3xl font-bold">{overdueMembers.length}</div>
             </CardContent>
           </Card>
+
+          <Card className="rounded-3xl bg-white border-zinc-200 shadow-sm">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <CalendarDays className="w-4 h-4" />
+                Total Classes
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="text-3xl font-bold">{classes.length}</div>
+            </CardContent>
+          </Card>
         </div>
 
         <Tabs defaultValue="members" className="space-y-4">
           <TabsList className="rounded-2xl bg-white border border-zinc-200">
             <TabsTrigger value="members">Members</TabsTrigger>
             <TabsTrigger value="payments">Payments</TabsTrigger>
+            <TabsTrigger value="classes">Classes</TabsTrigger>
             <TabsTrigger value="overdue">Overdue</TabsTrigger>
           </TabsList>
 
@@ -923,6 +1201,177 @@ export default function DistrictBoxingClubPaymentTracker() {
                 )}
               </CardContent>
             </Card>
+          </TabsContent>
+
+          <TabsContent value="classes">
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+              <Card className="rounded-3xl bg-white border-zinc-200 shadow-sm">
+                <CardHeader>
+                  <CardTitle>Classes</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {loading && <p className="text-zinc-600">Loading classes...</p>}
+
+                  {!loading && classes.length === 0 && (
+                    <p className="text-zinc-600">No classes created yet.</p>
+                  )}
+
+                  {classes.map((gymClass) => {
+                    const attendeeCount = getAttendanceForClass(gymClass.id).length;
+                    const isSelected = selectedClassId === gymClass.id;
+
+                    return (
+                      <div
+                        key={gymClass.id}
+                        className={`rounded-2xl border p-4 shadow-sm cursor-pointer ${
+                          isSelected
+                            ? "border-red-300 bg-red-50"
+                            : "border-zinc-200 bg-white"
+                        }`}
+                        onClick={() => setSelectedClassId(gymClass.id)}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <div className="font-semibold">{gymClass.name}</div>
+                            <div className="text-sm text-zinc-600">
+                              {gymClass.class_date} • {gymClass.class_time}
+                            </div>
+                            <div className="text-sm text-zinc-500">
+                              Coach: {gymClass.coach || "—"}
+                            </div>
+                          </div>
+
+                          <Badge className="bg-zinc-900 text-white hover:bg-zinc-900">
+                            {attendeeCount}/{gymClass.capacity || 20}
+                          </Badge>
+                        </div>
+
+                        {gymClass.notes && (
+                          <div className="text-sm text-zinc-600 mt-2">{gymClass.notes}</div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </CardContent>
+              </Card>
+
+              <Card className="rounded-3xl bg-white border-zinc-200 shadow-sm">
+                <CardHeader className="flex flex-row items-center justify-between">
+                  <CardTitle>
+                    {selectedClassId
+                      ? `Attendees — ${classMap[selectedClassId]?.name || "Class"}`
+                      : "Attendees"}
+                  </CardTitle>
+
+                  <Dialog open={attendanceFormOpen} onOpenChange={setAttendanceFormOpen}>
+                    <DialogTrigger asChild>
+                      <Button
+                        className="bg-red-700 hover:bg-red-800 text-white"
+                        disabled={!selectedClassId}
+                        onClick={() =>
+                          setAttendanceForm({
+                            classId: selectedClassId,
+                            memberId: "",
+                          })
+                        }
+                      >
+                        <UserPlus className="w-4 h-4 mr-2" />
+                        Add Member
+                      </Button>
+                    </DialogTrigger>
+
+                    <DialogContent className="sm:max-w-xl">
+                      <DialogHeader>
+                        <DialogTitle>Add Member to Class</DialogTitle>
+                      </DialogHeader>
+
+                      <form onSubmit={addAttendance} className="space-y-4">
+                        <div className="space-y-2">
+                          <Label>Class</Label>
+                          <Select
+                            value={attendanceForm.classId}
+                            onValueChange={(v) =>
+                              setAttendanceForm({ ...attendanceForm, classId: v })
+                            }
+                          >
+                            <SelectTrigger>
+                              <SelectValue placeholder="Select class" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {classes.map((c) => (
+                                <SelectItem key={c.id} value={c.id}>
+                                  {c.name} — {c.class_date} {c.class_time}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        <div className="space-y-2">
+                          <Label>Member</Label>
+                          <Select
+                            value={attendanceForm.memberId}
+                            onValueChange={(v) =>
+                              setAttendanceForm({ ...attendanceForm, memberId: v })
+                            }
+                          >
+                            <SelectTrigger>
+                              <SelectValue placeholder="Select member" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {getAvailableMembersForClass(attendanceForm.classId).map((m) => (
+                                <SelectItem key={m.id} value={m.id}>
+                                  {m.name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        <div className="flex justify-end">
+                          <Button type="submit" className="bg-red-700 hover:bg-red-800 text-white">
+                            Save Attendance
+                          </Button>
+                        </div>
+                      </form>
+                    </DialogContent>
+                  </Dialog>
+                </CardHeader>
+
+                <CardContent className="space-y-3">
+                  {!selectedClassId && (
+                    <p className="text-zinc-600">Select a class to view attendees.</p>
+                  )}
+
+                  {selectedClassId && getAttendanceForClass(selectedClassId).length === 0 && (
+                    <p className="text-zinc-600">No members added to this class yet.</p>
+                  )}
+
+                  {selectedClassId &&
+                    getAttendanceForClass(selectedClassId).map((a) => (
+                      <div
+                        key={a.id}
+                        className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm flex items-center justify-between gap-3"
+                      >
+                        <div>
+                          <div className="font-semibold">{a.member_name}</div>
+                          <div className="text-sm text-zinc-500">
+                            {memberMap[a.member_id]?.plan || "Member"}
+                          </div>
+                        </div>
+
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => removeAttendance(a.id)}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      </div>
+                    ))}
+                </CardContent>
+              </Card>
+            </div>
           </TabsContent>
 
           <TabsContent value="overdue">
