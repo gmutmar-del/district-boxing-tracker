@@ -72,6 +72,8 @@ type AppData = {
   payments: Payment[];
 };
 
+type PaymentStatus = "paid" | "unpaid" | "overdue";
+
 function fmtCurrency(value: number | string | null | undefined) {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
@@ -226,6 +228,43 @@ export default function DistrictBoxingClubPaymentTracker() {
     [members]
   );
 
+  const currentMonth = new Date().toISOString().slice(0, 7);
+  const currentDay = new Date().getDate();
+
+  function getMemberPaymentStatus(member: Member): PaymentStatus {
+    if (member.status !== "active") return "unpaid";
+
+    const paidThisMonth = payments.some(
+      (p) => p.member_id === member.id && isSameMonth(p.date, currentMonth)
+    );
+
+    if (paidThisMonth) return "paid";
+
+    if (currentDay > Number(member.due_day || 1)) return "overdue";
+
+    return "unpaid";
+  }
+
+  function getStatusBadgeClass(status: PaymentStatus) {
+    if (status === "paid") {
+      return "bg-green-600 text-white hover:bg-green-600";
+    }
+    if (status === "overdue") {
+      return "bg-red-700 text-white hover:bg-red-700";
+    }
+    return "bg-amber-500 text-white hover:bg-amber-500";
+  }
+
+  function getRowClass(status: PaymentStatus) {
+    if (status === "paid") {
+      return "bg-green-50";
+    }
+    if (status === "overdue") {
+      return "bg-red-50";
+    }
+    return "bg-amber-50";
+  }
+
   const filteredMembers = useMemo(() => {
     const q = search.toLowerCase().trim();
     if (!q) return members;
@@ -246,22 +285,7 @@ export default function DistrictBoxingClubPaymentTracker() {
   const activeMembers = members.filter((m) => m.status === "active").length;
 
   const overdueMembers = useMemo(() => {
-    const today = new Date();
-    const currentMonth = `${today.getFullYear()}-${String(
-      today.getMonth() + 1
-    ).padStart(2, "0")}`;
-    const currentDay = today.getDate();
-
-    return members.filter((member) => {
-      if (member.status !== "active") return false;
-      if (currentDay < Number(member.due_day || 1)) return false;
-
-      const paidThisMonth = payments.some(
-        (p) => p.member_id === member.id && isSameMonth(p.date, currentMonth)
-      );
-
-      return !paidThisMonth;
-    });
+    return members.filter((member) => getMemberPaymentStatus(member) === "overdue");
   }, [members, payments]);
 
   async function handleLogin(e: React.FormEvent) {
@@ -403,7 +427,8 @@ export default function DistrictBoxingClubPaymentTracker() {
         "Plan",
         "Monthly Rate",
         "Due Day",
-        "Status",
+        "Member Status",
+        "Payment Status",
         "Joined On",
         "Notes",
       ],
@@ -415,6 +440,7 @@ export default function DistrictBoxingClubPaymentTracker() {
         m.monthly_rate,
         m.due_day,
         m.status,
+        getMemberPaymentStatus(m),
         m.joined_on,
         m.notes,
       ]),
@@ -435,9 +461,7 @@ export default function DistrictBoxingClubPaymentTracker() {
           <h2 className="text-2xl font-bold text-center text-zinc-950">
             District Boxing Club
           </h2>
-          <p className="text-sm text-zinc-600 text-center">
-            Owner login
-          </p>
+          <p className="text-sm text-zinc-600 text-center">Owner login</p>
 
           <Input
             type="email"
@@ -778,45 +802,59 @@ export default function DistrictBoxingClubPaymentTracker() {
                         <TableHead>Plan</TableHead>
                         <TableHead>Rate</TableHead>
                         <TableHead>Due Day</TableHead>
-                        <TableHead>Status</TableHead>
+                        <TableHead>Member Status</TableHead>
+                        <TableHead>Payment Status</TableHead>
                         <TableHead className="text-right">Actions</TableHead>
                       </TableRow>
                     </TableHeader>
 
                     <TableBody>
-                      {filteredMembers.map((m) => (
-                        <TableRow key={m.id}>
-                          <TableCell>
-                            <div className="font-medium">{m.name}</div>
-                            <div className="text-xs text-zinc-500">
-                              {m.phone || m.email || "No contact info"}
-                            </div>
-                          </TableCell>
-                          <TableCell>{m.plan}</TableCell>
-                          <TableCell>{fmtCurrency(m.monthly_rate)}</TableCell>
-                          <TableCell>{m.due_day}</TableCell>
-                          <TableCell>
-                            <Badge
-                              className={
-                                m.status === "active"
-                                  ? "bg-red-700 hover:bg-red-700 text-white"
-                                  : "bg-zinc-200 text-zinc-700 hover:bg-zinc-200"
-                              }
-                            >
-                              {m.status}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => deleteMember(m.id)}
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      ))}
+                      {filteredMembers.map((m) => {
+                        const paymentStatus = getMemberPaymentStatus(m);
+
+                        return (
+                          <TableRow key={m.id} className={getRowClass(paymentStatus)}>
+                            <TableCell>
+                              <div className="font-medium">{m.name}</div>
+                              <div className="text-xs text-zinc-500">
+                                {m.phone || m.email || "No contact info"}
+                              </div>
+                            </TableCell>
+                            <TableCell>{m.plan}</TableCell>
+                            <TableCell>{fmtCurrency(m.monthly_rate)}</TableCell>
+                            <TableCell>{m.due_day}</TableCell>
+                            <TableCell>
+                              <Badge
+                                className={
+                                  m.status === "active"
+                                    ? "bg-red-700 hover:bg-red-700 text-white"
+                                    : "bg-zinc-200 text-zinc-700 hover:bg-zinc-200"
+                                }
+                              >
+                                {m.status}
+                              </Badge>
+                            </TableCell>
+                            <TableCell>
+                              <Badge className={getStatusBadgeClass(paymentStatus)}>
+                                {paymentStatus === "paid"
+                                  ? "Paid"
+                                  : paymentStatus === "overdue"
+                                  ? "Overdue"
+                                  : "Unpaid"}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => deleteMember(m.id)}
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
                     </TableBody>
                   </Table>
                 )}
@@ -904,7 +942,7 @@ export default function DistrictBoxingClubPaymentTracker() {
                   {overdueMembers.map((m) => (
                     <div
                       key={m.id}
-                      className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm flex items-center justify-between gap-3"
+                      className="rounded-2xl border border-red-200 bg-red-50 p-4 shadow-sm flex items-center justify-between gap-3"
                     >
                       <div>
                         <div className="font-semibold">{m.name}</div>
