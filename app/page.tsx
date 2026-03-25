@@ -102,7 +102,10 @@ function monthOptions(count = 12) {
   return out;
 }
 
-function downloadCSV(filename: string, rows: (string | number | null | undefined)[][]) {
+function downloadCSV(
+  filename: string,
+  rows: (string | number | null | undefined)[][]
+) {
   const csv = rows
     .map((row) =>
       row
@@ -129,6 +132,12 @@ export default function DistrictBoxingClubPaymentTracker() {
   });
 
   const [loading, setLoading] = useState(true);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [user, setUser] = useState<any>(null);
+
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+
   const [search, setSearch] = useState("");
   const [selectedMonth, setSelectedMonth] = useState(
     new Date().toISOString().slice(0, 7)
@@ -157,6 +166,29 @@ export default function DistrictBoxingClubPaymentTracker() {
   });
 
   useEffect(() => {
+    async function checkUser() {
+      const { data } = await supabase.auth.getUser();
+      setUser(data.user);
+      setAuthLoading(false);
+    }
+
+    checkUser();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ?? null);
+      setAuthLoading(false);
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+
     async function loadData() {
       setLoading(true);
 
@@ -184,7 +216,7 @@ export default function DistrictBoxingClubPaymentTracker() {
     }
 
     loadData();
-  }, []);
+  }, [user]);
 
   const members = data.members;
   const payments = data.payments;
@@ -199,8 +231,11 @@ export default function DistrictBoxingClubPaymentTracker() {
     if (!q) return members;
 
     return members.filter((m) =>
-      [m.name, m.phone, m.email, m.plan, m.status]
-        .some((v) => String(v || "").toLowerCase().includes(q))
+      [m.name, m.phone, m.email, m.plan, m.status].some((v) =>
+        String(v || "")
+          .toLowerCase()
+          .includes(q)
+      )
     );
   }, [members, search]);
 
@@ -229,6 +264,23 @@ export default function DistrictBoxingClubPaymentTracker() {
     });
   }, [members, payments]);
 
+  async function handleLogin(e: React.FormEvent) {
+    e.preventDefault();
+
+    const { error } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+    });
+
+    if (error) {
+      alert(error.message || "Login failed");
+    }
+  }
+
+  async function handleLogout() {
+    await supabase.auth.signOut();
+  }
+
   async function addMember(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
@@ -252,6 +304,7 @@ export default function DistrictBoxingClubPaymentTracker() {
 
     if (error) {
       console.error("Error adding member:", error);
+      alert("Could not add member.");
       return;
     }
 
@@ -297,6 +350,7 @@ export default function DistrictBoxingClubPaymentTracker() {
 
     if (error) {
       console.error("Error adding payment:", error);
+      alert("Could not add payment.");
       return;
     }
 
@@ -320,6 +374,7 @@ export default function DistrictBoxingClubPaymentTracker() {
 
     if (error) {
       console.error("Error deleting member:", error);
+      alert("Could not delete member.");
       return;
     }
 
@@ -331,50 +386,80 @@ export default function DistrictBoxingClubPaymentTracker() {
   }
 
   function exportPayments() {
-    downloadCSV(
-      `district-boxing-payments-${selectedMonth}.csv`,
-      [
-        ["Date", "Member", "Amount", "Method", "Note"],
-        ...payments
-          .filter((p) => isSameMonth(p.date, selectedMonth))
-          .map((p) => [
-            p.date,
-            p.member_name,
-            p.amount,
-            p.method,
-            p.note,
-          ]),
-      ]
-    );
+    downloadCSV(`district-boxing-payments-${selectedMonth}.csv`, [
+      ["Date", "Member", "Amount", "Method", "Note"],
+      ...payments
+        .filter((p) => isSameMonth(p.date, selectedMonth))
+        .map((p) => [p.date, p.member_name, p.amount, p.method, p.note]),
+    ]);
   }
 
   function exportMembers() {
-    downloadCSV(
-      "district-boxing-members.csv",
+    downloadCSV("district-boxing-members.csv", [
       [
-        [
-          "Name",
-          "Phone",
-          "Email",
-          "Plan",
-          "Monthly Rate",
-          "Due Day",
-          "Status",
-          "Joined On",
-          "Notes",
-        ],
-        ...members.map((m) => [
-          m.name,
-          m.phone,
-          m.email,
-          m.plan,
-          m.monthly_rate,
-          m.due_day,
-          m.status,
-          m.joined_on,
-          m.notes,
-        ]),
-      ]
+        "Name",
+        "Phone",
+        "Email",
+        "Plan",
+        "Monthly Rate",
+        "Due Day",
+        "Status",
+        "Joined On",
+        "Notes",
+      ],
+      ...members.map((m) => [
+        m.name,
+        m.phone,
+        m.email,
+        m.plan,
+        m.monthly_rate,
+        m.due_day,
+        m.status,
+        m.joined_on,
+        m.notes,
+      ]),
+    ]);
+  }
+
+  if (authLoading) {
+    return <div className="p-10">Loading...</div>;
+  }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-zinc-100 px-4">
+        <form
+          onSubmit={handleLogin}
+          className="bg-white p-8 rounded-2xl shadow-md w-full max-w-sm space-y-4"
+        >
+          <h2 className="text-2xl font-bold text-center text-zinc-950">
+            District Boxing Club
+          </h2>
+          <p className="text-sm text-zinc-600 text-center">
+            Owner login
+          </p>
+
+          <Input
+            type="email"
+            placeholder="Email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+          />
+
+          <Input
+            type="password"
+            placeholder="Password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+          />
+
+          <Button type="submit" className="w-full bg-red-700 hover:bg-red-800 text-white">
+            Login
+          </Button>
+        </form>
+      </div>
     );
   }
 
@@ -600,6 +685,14 @@ export default function DistrictBoxingClubPaymentTracker() {
                 </form>
               </DialogContent>
             </Dialog>
+
+            <Button
+              onClick={handleLogout}
+              variant="outline"
+              className="border-zinc-300 bg-white hover:bg-zinc-50"
+            >
+              Logout
+            </Button>
           </div>
         </div>
 
