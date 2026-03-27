@@ -43,6 +43,9 @@ import {
   UserPlus,
 } from "lucide-react";
 
+type MembershipType = "gym" | "class" | "both";
+type PaymentStatus = "paid" | "unpaid" | "overdue";
+
 type Member = {
   id: string;
   name: string;
@@ -52,6 +55,7 @@ type Member = {
   monthly_rate: number | null;
   due_day: number | null;
   status: string | null;
+  membership_type: MembershipType | null;
   notes: string | null;
   joined_on: string | null;
   created_at?: string | null;
@@ -94,8 +98,6 @@ type AppData = {
   classes: GymClass[];
   attendance: ClassAttendance[];
 };
-
-type PaymentStatus = "paid" | "unpaid" | "overdue";
 
 function fmtCurrency(value: number | string | null | undefined) {
   return new Intl.NumberFormat("en-US", {
@@ -169,6 +171,7 @@ export default function DistrictBoxingClubPaymentTracker() {
   const [selectedMonth, setSelectedMonth] = useState(
     new Date().toISOString().slice(0, 7)
   );
+  const [memberTypeFilter, setMemberTypeFilter] = useState<"all" | MembershipType>("all");
 
   const [memberFormOpen, setMemberFormOpen] = useState(false);
   const [paymentFormOpen, setPaymentFormOpen] = useState(false);
@@ -185,6 +188,7 @@ export default function DistrictBoxingClubPaymentTracker() {
     monthlyRate: 180,
     dueDay: 1,
     status: "active",
+    membershipType: "gym" as MembershipType,
     notes: "",
     joinedOn: todayISO(),
   });
@@ -238,20 +242,16 @@ export default function DistrictBoxingClubPaymentTracker() {
     async function loadData() {
       setLoading(true);
 
-      const [
-        membersRes,
-        paymentsRes,
-        classesRes,
-        attendanceRes,
-      ] = await Promise.all([
-        supabase.from("members").select("*").order("created_at", { ascending: false }),
-        supabase.from("payments").select("*").order("date", { ascending: false }),
-        supabase.from("classes").select("*").order("class_date", { ascending: false }),
-        supabase
-          .from("class_attendance")
-          .select("*")
-          .order("created_at", { ascending: false }),
-      ]);
+      const [membersRes, paymentsRes, classesRes, attendanceRes] =
+        await Promise.all([
+          supabase.from("members").select("*").order("created_at", { ascending: false }),
+          supabase.from("payments").select("*").order("date", { ascending: false }),
+          supabase.from("classes").select("*").order("class_date", { ascending: false }),
+          supabase
+            .from("class_attendance")
+            .select("*")
+            .order("created_at", { ascending: false }),
+        ]);
 
       if (
         membersRes.error ||
@@ -324,16 +324,28 @@ export default function DistrictBoxingClubPaymentTracker() {
     return "bg-amber-50";
   }
 
+  function getMembershipTypeBadgeClass(type: MembershipType | null) {
+    if (type === "gym") return "bg-zinc-900 text-white hover:bg-zinc-900";
+    if (type === "class") return "bg-blue-600 text-white hover:bg-blue-600";
+    return "bg-purple-600 text-white hover:bg-purple-600";
+  }
+
   const filteredMembers = useMemo(() => {
     const q = search.toLowerCase().trim();
-    if (!q) return members;
 
-    return members.filter((m) =>
-      [m.name, m.phone, m.email, m.plan, m.status].some((v) =>
-        String(v || "").toLowerCase().includes(q)
-      )
-    );
-  }, [members, search]);
+    return members.filter((m) => {
+      const matchesSearch =
+        !q ||
+        [m.name, m.phone, m.email, m.plan, m.status, m.membership_type].some((v) =>
+          String(v || "").toLowerCase().includes(q)
+        );
+
+      const matchesType =
+        memberTypeFilter === "all" || m.membership_type === memberTypeFilter;
+
+      return matchesSearch && matchesType;
+    });
+  }, [members, search, memberTypeFilter]);
 
   const monthlyRevenue = payments
     .filter((p) => isSameMonth(p.date, selectedMonth))
@@ -353,7 +365,13 @@ export default function DistrictBoxingClubPaymentTracker() {
     const attendeeIds = new Set(
       attendance.filter((a) => a.class_id === classId).map((a) => a.member_id)
     );
-    return members.filter((m) => !attendeeIds.has(m.id) && m.status === "active");
+
+    return members.filter(
+      (m) =>
+        !attendeeIds.has(m.id) &&
+        m.status === "active" &&
+        (m.membership_type === "class" || m.membership_type === "both")
+    );
   }
 
   async function handleLogin(e: React.FormEvent) {
@@ -384,6 +402,7 @@ export default function DistrictBoxingClubPaymentTracker() {
       monthly_rate: Number(memberForm.monthlyRate || 0),
       due_day: Number(memberForm.dueDay || 1),
       status: memberForm.status || "active",
+      membership_type: memberForm.membershipType,
       notes: memberForm.notes || null,
       joined_on: memberForm.joinedOn || todayISO(),
     };
@@ -395,10 +414,10 @@ export default function DistrictBoxingClubPaymentTracker() {
       .single();
 
     if (error) {
-      console.error("Error adding member:", error);
-      alert("Could not add member.");
-      return;
-    }
+  console.log("RAW MEMBER ERROR:", JSON.stringify(error, null, 2));
+  alert(`Could not add member: ${JSON.stringify(error)}`);
+  return;
+}
 
     setData((prev) => ({
       ...prev,
@@ -414,6 +433,7 @@ export default function DistrictBoxingClubPaymentTracker() {
       monthlyRate: 180,
       dueDay: 1,
       status: "active",
+      membershipType: "gym",
       notes: "",
       joinedOn: todayISO(),
     });
@@ -480,8 +500,8 @@ export default function DistrictBoxingClubPaymentTracker() {
       .single();
 
     if (error) {
-      console.error("Error adding class:", error);
-      alert("Could not add class.");
+      console.log("RAW CLASS ERROR:", JSON.stringify(error, null, 2));
+      alert(`Could not add class: ${JSON.stringify(error)}`);
       return;
     }
 
@@ -531,8 +551,8 @@ export default function DistrictBoxingClubPaymentTracker() {
       .single();
 
     if (error) {
-      console.error("Error adding attendance:", error);
-      alert("Could not add member to class.");
+      console.log("RAW ATTENDANCE ERROR:", JSON.stringify(error, null, 2));
+      alert(`Could not add member to class: ${JSON.stringify(error)}`);
       return;
     }
 
@@ -599,6 +619,7 @@ export default function DistrictBoxingClubPaymentTracker() {
         "Phone",
         "Email",
         "Plan",
+        "Membership Type",
         "Monthly Rate",
         "Due Day",
         "Member Status",
@@ -611,6 +632,7 @@ export default function DistrictBoxingClubPaymentTracker() {
         m.phone,
         m.email,
         m.plan,
+        m.membership_type,
         m.monthly_rate,
         m.due_day,
         m.status,
@@ -682,7 +704,7 @@ export default function DistrictBoxingClubPaymentTracker() {
                   Add Member
                 </Button>
               </DialogTrigger>
-              <DialogContent className="sm:max-w-xl">
+              <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto">
                 <DialogHeader>
                   <DialogTitle>Add Member</DialogTitle>
                 </DialogHeader>
@@ -728,6 +750,25 @@ export default function DistrictBoxingClubPaymentTracker() {
                         setMemberForm({ ...memberForm, plan: e.target.value })
                       }
                     />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label>Membership Type</Label>
+                    <Select
+                      value={memberForm.membershipType}
+                      onValueChange={(v: MembershipType) =>
+                        setMemberForm({ ...memberForm, membershipType: v })
+                      }
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="gym">Gym</SelectItem>
+                        <SelectItem value="class">Class</SelectItem>
+                        <SelectItem value="both">Both</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
 
                   <div className="space-y-2">
@@ -1058,6 +1099,21 @@ export default function DistrictBoxingClubPaymentTracker() {
                     />
                   </div>
 
+                  <Select
+                    value={memberTypeFilter}
+                    onValueChange={(v: "all" | MembershipType) => setMemberTypeFilter(v)}
+                  >
+                    <SelectTrigger className="w-40 bg-white">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Types</SelectItem>
+                      <SelectItem value="gym">Gym</SelectItem>
+                      <SelectItem value="class">Class</SelectItem>
+                      <SelectItem value="both">Both</SelectItem>
+                    </SelectContent>
+                  </Select>
+
                   <Button
                     variant="outline"
                     className="border-zinc-300 bg-white hover:bg-zinc-50"
@@ -1078,6 +1134,7 @@ export default function DistrictBoxingClubPaymentTracker() {
                       <TableRow>
                         <TableHead>Name</TableHead>
                         <TableHead>Plan</TableHead>
+                        <TableHead>Type</TableHead>
                         <TableHead>Rate</TableHead>
                         <TableHead>Due Day</TableHead>
                         <TableHead>Member Status</TableHead>
@@ -1099,6 +1156,11 @@ export default function DistrictBoxingClubPaymentTracker() {
                               </div>
                             </TableCell>
                             <TableCell>{m.plan}</TableCell>
+                            <TableCell>
+                              <Badge className={getMembershipTypeBadgeClass(m.membership_type || "gym")}>
+                                {m.membership_type || "gym"}
+                              </Badge>
+                            </TableCell>
                             <TableCell>{fmtCurrency(m.monthly_rate)}</TableCell>
                             <TableCell>{m.due_day}</TableCell>
                             <TableCell>
@@ -1321,7 +1383,7 @@ export default function DistrictBoxingClubPaymentTracker() {
                             <SelectContent>
                               {getAvailableMembersForClass(attendanceForm.classId).map((m) => (
                                 <SelectItem key={m.id} value={m.id}>
-                                  {m.name}
+                                  {m.name} ({m.membership_type || "gym"})
                                 </SelectItem>
                               ))}
                             </SelectContent>
@@ -1356,7 +1418,8 @@ export default function DistrictBoxingClubPaymentTracker() {
                         <div>
                           <div className="font-semibold">{a.member_name}</div>
                           <div className="text-sm text-zinc-500">
-                            {memberMap[a.member_id]?.plan || "Member"}
+                            {memberMap[a.member_id]?.membership_type || "Member"} •{" "}
+                            {memberMap[a.member_id]?.plan || "No plan"}
                           </div>
                         </div>
 
@@ -1396,7 +1459,8 @@ export default function DistrictBoxingClubPaymentTracker() {
                       <div>
                         <div className="font-semibold">{m.name}</div>
                         <div className="text-sm text-zinc-600">
-                          Due day: {m.due_day} • {m.plan} • {fmtCurrency(m.monthly_rate)}
+                          {m.membership_type || "gym"} • Due day: {m.due_day} • {m.plan} •{" "}
+                          {fmtCurrency(m.monthly_rate)}
                         </div>
                       </div>
 
