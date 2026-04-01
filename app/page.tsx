@@ -106,12 +106,36 @@ function fmtCurrency(value: number | string | null | undefined) {
   }).format(Number(value || 0));
 }
 
+function getLocalDateParts() {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+
+  return {
+    year,
+    month,
+    day,
+    isoDate: `${year}-${month}-${day}`,
+    isoMonth: `${year}-${month}`,
+    dayNumber: now.getDate(),
+  };
+}
+
 function todayISO() {
-  return new Date().toISOString().slice(0, 10);
+  return getLocalDateParts().isoDate;
+}
+
+function currentMonthISO() {
+  return getLocalDateParts().isoMonth;
+}
+
+function currentDayNumber() {
+  return getLocalDateParts().dayNumber;
 }
 
 function isSameMonth(dateStr: string | null | undefined, monthStr: string) {
-  return dateStr?.slice(0, 7) === monthStr;
+  return String(dateStr || "").slice(0, 7) === monthStr;
 }
 
 function monthOptions(count = 12) {
@@ -149,6 +173,7 @@ function downloadCSV(
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }
 
 export default function DistrictBoxingClubPaymentTracker() {
@@ -168,10 +193,9 @@ export default function DistrictBoxingClubPaymentTracker() {
   const [password, setPassword] = useState("");
 
   const [search, setSearch] = useState("");
-  const [selectedMonth, setSelectedMonth] = useState(
-    new Date().toISOString().slice(0, 7)
-  );
-  const [memberTypeFilter, setMemberTypeFilter] = useState<"all" | MembershipType>("all");
+  const [selectedMonth, setSelectedMonth] = useState(currentMonthISO());
+  const [memberTypeFilter, setMemberTypeFilter] =
+    useState<"all" | MembershipType>("all");
 
   const [memberFormOpen, setMemberFormOpen] = useState(false);
   const [paymentFormOpen, setPaymentFormOpen] = useState(false);
@@ -244,9 +268,15 @@ export default function DistrictBoxingClubPaymentTracker() {
 
       const [membersRes, paymentsRes, classesRes, attendanceRes] =
         await Promise.all([
-          supabase.from("members").select("*").order("created_at", { ascending: false }),
+          supabase
+            .from("members")
+            .select("*")
+            .order("created_at", { ascending: false }),
           supabase.from("payments").select("*").order("date", { ascending: false }),
-          supabase.from("classes").select("*").order("class_date", { ascending: false }),
+          supabase
+            .from("classes")
+            .select("*")
+            .order("class_date", { ascending: false }),
           supabase
             .from("class_attendance")
             .select("*")
@@ -297,26 +327,40 @@ export default function DistrictBoxingClubPaymentTracker() {
     [classes]
   );
 
- const currentMonth = new Date().toISOString().slice(0, 7);
-const currentDay = new Date().getDate();
+  const currentMonth = currentMonthISO();
+  const currentDay = currentDayNumber();
 
-function getMemberPaymentStatus(member: Member): PaymentStatus {
-  if (member.status !== "active") return "unpaid";
+  function matchesPaymentToMember(payment: Payment, member: Member) {
+    if (payment.member_id === member.id) return true;
 
-  const paidInSelectedMonth = payments.some(
-    (p) => p.member_id === member.id && isSameMonth(p.date, selectedMonth)
-  );
+    if (!payment.member_id) {
+      return (
+        String(payment.member_name || "").trim().toLowerCase() ===
+        String(member.name || "").trim().toLowerCase()
+      );
+    }
 
-  if (paidInSelectedMonth) return "paid";
-
-  const viewingCurrentMonth = selectedMonth === currentMonth;
-
-  if (viewingCurrentMonth && currentDay > Number(member.due_day || 1)) {
-    return "overdue";
+    return false;
   }
 
-  return "unpaid";
-}
+  function getMemberPaymentStatus(member: Member): PaymentStatus {
+    if (member.status !== "active") return "unpaid";
+
+    const paidInSelectedMonth = payments.some(
+      (p) =>
+        isSameMonth(p.date, selectedMonth) && matchesPaymentToMember(p, member)
+    );
+
+    if (paidInSelectedMonth) return "paid";
+
+    const viewingCurrentMonth = selectedMonth === currentMonth;
+
+    if (viewingCurrentMonth && currentDay > Number(member.due_day || 1)) {
+      return "overdue";
+    }
+
+    return "unpaid";
+  }
 
   function getStatusBadgeClass(status: PaymentStatus) {
     if (status === "paid") return "bg-green-600 text-white hover:bg-green-600";
@@ -342,8 +386,8 @@ function getMemberPaymentStatus(member: Member): PaymentStatus {
     return members.filter((m) => {
       const matchesSearch =
         !q ||
-        [m.name, m.phone, m.email, m.plan, m.status, m.membership_type].some((v) =>
-          String(v || "").toLowerCase().includes(q)
+        [m.name, m.phone, m.email, m.plan, m.status, m.membership_type].some(
+          (v) => String(v || "").toLowerCase().includes(q)
         );
 
       const matchesType =
@@ -361,7 +405,7 @@ function getMemberPaymentStatus(member: Member): PaymentStatus {
 
   const overdueMembers = useMemo(() => {
     return members.filter((member) => getMemberPaymentStatus(member) === "overdue");
-  }, [members, payments]);
+  }, [members, payments, selectedMonth, currentMonth, currentDay]);
 
   function getAttendanceForClass(classId: string) {
     return attendance.filter((a) => a.class_id === classId);
@@ -420,10 +464,10 @@ function getMemberPaymentStatus(member: Member): PaymentStatus {
       .single();
 
     if (error) {
-  console.log("RAW MEMBER ERROR:", JSON.stringify(error, null, 2));
-  alert(`Could not add member: ${JSON.stringify(error)}`);
-  return;
-}
+      console.log("RAW MEMBER ERROR:", JSON.stringify(error, null, 2));
+      alert(`Could not add member: ${JSON.stringify(error)}`);
+      return;
+    }
 
     setData((prev) => ({
       ...prev,
@@ -681,7 +725,10 @@ function getMemberPaymentStatus(member: Member): PaymentStatus {
             required
           />
 
-          <Button type="submit" className="w-full bg-red-700 hover:bg-red-800 text-white">
+          <Button
+            type="submit"
+            className="w-full bg-red-700 hover:bg-red-800 text-white"
+          >
             Login
           </Button>
         </form>
@@ -710,7 +757,7 @@ function getMemberPaymentStatus(member: Member): PaymentStatus {
                   Add Member
                 </Button>
               </DialogTrigger>
-              <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto">
+              <DialogContent className="w-[95vw] max-w-xl max-h-[90vh] overflow-y-auto">
                 <DialogHeader>
                   <DialogTitle>Add Member</DialogTitle>
                 </DialogHeader>
@@ -829,7 +876,10 @@ function getMemberPaymentStatus(member: Member): PaymentStatus {
                   </div>
 
                   <div className="md:col-span-2 flex justify-end">
-                    <Button type="submit" className="bg-red-700 hover:bg-red-800 text-white">
+                    <Button
+                      type="submit"
+                      className="bg-red-700 hover:bg-red-800 text-white"
+                    >
                       Save Member
                     </Button>
                   </div>
@@ -854,7 +904,9 @@ function getMemberPaymentStatus(member: Member): PaymentStatus {
                     <Label>Member</Label>
                     <Select
                       value={paymentForm.memberId}
-                      onValueChange={(v) => setPaymentForm({ ...paymentForm, memberId: v })}
+                      onValueChange={(v) =>
+                        setPaymentForm({ ...paymentForm, memberId: v })
+                      }
                     >
                       <SelectTrigger>
                         <SelectValue placeholder="Select member" />
@@ -897,7 +949,9 @@ function getMemberPaymentStatus(member: Member): PaymentStatus {
                     <Label>Method</Label>
                     <Select
                       value={paymentForm.method}
-                      onValueChange={(v) => setPaymentForm({ ...paymentForm, method: v })}
+                      onValueChange={(v) =>
+                        setPaymentForm({ ...paymentForm, method: v })
+                      }
                     >
                       <SelectTrigger>
                         <SelectValue />
@@ -923,7 +977,10 @@ function getMemberPaymentStatus(member: Member): PaymentStatus {
                   </div>
 
                   <div className="md:col-span-2 flex justify-end">
-                    <Button type="submit" className="bg-red-700 hover:bg-red-800 text-white">
+                    <Button
+                      type="submit"
+                      className="bg-red-700 hover:bg-red-800 text-white"
+                    >
                       Save Payment
                     </Button>
                   </div>
@@ -1014,7 +1071,10 @@ function getMemberPaymentStatus(member: Member): PaymentStatus {
                   </div>
 
                   <div className="md:col-span-2 flex justify-end">
-                    <Button type="submit" className="bg-red-700 hover:bg-red-800 text-white">
+                    <Button
+                      type="submit"
+                      className="bg-red-700 hover:bg-red-800 text-white"
+                    >
                       Save Class
                     </Button>
                   </div>
@@ -1163,7 +1223,11 @@ function getMemberPaymentStatus(member: Member): PaymentStatus {
                             </TableCell>
                             <TableCell>{m.plan}</TableCell>
                             <TableCell>
-                              <Badge className={getMembershipTypeBadgeClass(m.membership_type || "gym")}>
+                              <Badge
+                                className={getMembershipTypeBadgeClass(
+                                  m.membership_type || "gym"
+                                )}
+                              >
                                 {m.membership_type || "gym"}
                               </Badge>
                             </TableCell>
@@ -1315,7 +1379,9 @@ function getMemberPaymentStatus(member: Member): PaymentStatus {
                         </div>
 
                         {gymClass.notes && (
-                          <div className="text-sm text-zinc-600 mt-2">{gymClass.notes}</div>
+                          <div className="text-sm text-zinc-600 mt-2">
+                            {gymClass.notes}
+                          </div>
                         )}
                       </div>
                     );
@@ -1387,17 +1453,22 @@ function getMemberPaymentStatus(member: Member): PaymentStatus {
                               <SelectValue placeholder="Select member" />
                             </SelectTrigger>
                             <SelectContent>
-                              {getAvailableMembersForClass(attendanceForm.classId).map((m) => (
-                                <SelectItem key={m.id} value={m.id}>
-                                  {m.name} ({m.membership_type || "gym"})
-                                </SelectItem>
-                              ))}
+                              {getAvailableMembersForClass(attendanceForm.classId).map(
+                                (m) => (
+                                  <SelectItem key={m.id} value={m.id}>
+                                    {m.name} ({m.membership_type || "gym"})
+                                  </SelectItem>
+                                )
+                              )}
                             </SelectContent>
                           </Select>
                         </div>
 
                         <div className="flex justify-end">
-                          <Button type="submit" className="bg-red-700 hover:bg-red-800 text-white">
+                          <Button
+                            type="submit"
+                            className="bg-red-700 hover:bg-red-800 text-white"
+                          >
                             Save Attendance
                           </Button>
                         </div>
