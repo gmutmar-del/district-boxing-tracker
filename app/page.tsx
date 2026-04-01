@@ -297,20 +297,26 @@ export default function DistrictBoxingClubPaymentTracker() {
     [classes]
   );
 
-  const currentMonth = new Date().toISOString().slice(0, 7);
-  const currentDay = new Date().getDate();
+ const currentMonth = new Date().toISOString().slice(0, 7);
+const currentDay = new Date().getDate();
 
-  function getMemberPaymentStatus(member: Member): PaymentStatus {
-    if (member.status !== "active") return "unpaid";
+function getMemberPaymentStatus(member: Member): PaymentStatus {
+  if (member.status !== "active") return "unpaid";
 
-    const paidThisMonth = payments.some(
-      (p) => p.member_id === member.id && isSameMonth(p.date, currentMonth)
-    );
+  const paidInSelectedMonth = payments.some(
+    (p) => p.member_id === member.id && isSameMonth(p.date, selectedMonth)
+  );
 
-    if (paidThisMonth) return "paid";
-    if (currentDay > Number(member.due_day || 1)) return "overdue";
-    return "unpaid";
+  if (paidInSelectedMonth) return "paid";
+
+  const viewingCurrentMonth = selectedMonth === currentMonth;
+
+  if (viewingCurrentMonth && currentDay > Number(member.due_day || 1)) {
+    return "overdue";
   }
+
+  return "unpaid";
+}
 
   function getStatusBadgeClass(status: PaymentStatus) {
     if (status === "paid") return "bg-green-600 text-white hover:bg-green-600";
